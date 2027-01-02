@@ -43,7 +43,10 @@ impl Position {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    /// Canal da Twitch; vazio se não for usar.
     pub channel: String,
+    /// Usuário do TikTok; vazio se não for usar.
+    pub tiktok: String,
     pub position: Position,
     pub font_size: u32,
     pub width: u32,
@@ -54,6 +57,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             channel: String::new(),
+            tiktok: String::new(),
             position: Position::BottomLeft,
             font_size: 16,
             width: DEFAULT_WIDTH,
@@ -101,6 +105,7 @@ impl Config {
             let value = value.trim();
             match key.trim() {
                 "channel" => config.channel = value.to_string(),
+                "tiktok" => config.tiktok = value.to_string(),
                 "position" => {
                     if let Some(p) = POSITIONS.iter().find(|p| p.1 == value) {
                         config.position = p.0;
@@ -122,8 +127,8 @@ impl Config {
     fn serialize(&self) -> String {
         let position = POSITIONS.iter().find(|p| p.0 == self.position).map_or("", |p| p.1);
         format!(
-            "channel={}\nposition={}\nfont_size={}\nwidth={}\nheight={}\n",
-            self.channel, position, self.font_size, self.width, self.height
+            "channel={}\ntiktok={}\nposition={}\nfont_size={}\nwidth={}\nheight={}\n",
+            self.channel, self.tiktok, position, self.font_size, self.width, self.height
         )
     }
 }
@@ -136,12 +141,19 @@ mod tests {
     fn salva_e_le_de_volta() {
         let config = Config {
             channel: "gaules".into(),
+            tiktok: "fulano.x".into(),
             position: Position::TopRight,
             font_size: 22,
             width: 400,
             height: 500,
         };
         assert_eq!(Config::parse(&config.serialize()), config);
+    }
+
+    #[test]
+    fn le_configuracao_de_antes_do_tiktok() {
+        let config = Config::parse("channel=gaules\nposition=top-left\n");
+        assert_eq!((config.channel.as_str(), config.tiktok.as_str()), ("gaules", ""));
     }
 
     #[test]

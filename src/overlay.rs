@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::chat::{ChatClient, ChatMessage};
+use crate::chat::{ChatClient, ChatMessage, Platform};
 use crate::config::Config;
 use crate::gdi::{instance, Canvas};
 
@@ -28,7 +28,9 @@ const PADDING: f32 = 15.0;
 const MESSAGE_GAP: f32 = 8.0;
 const NAME_GAP: f32 = 5.0;
 const TEXT_COLOR: u32 = 0xFFFFFF;
-const SYSTEM_COLOR: u32 = 0x9146FF;
+/// Com os dois chats juntos, este símbolo antes do nome diz de onde veio a mensagem.
+const TWITCH_MARK: (&str, u32) = ("■", 0x9146FF);
+const TIKTOK_MARK: (&str, u32) = ("♪", 0xFE2C55);
 const OUTLINE: f32 = 1.5;
 const GLOW_RADIUS: f32 = 5.0;
 const GLOW_OPACITY: f32 = 0.8;
@@ -48,11 +50,12 @@ pub fn start(config: &Config) -> Result<()> {
     let hwnd = overlay.hwnd;
     OVERLAY.with(|slot| *slot.borrow_mut() = Some(overlay));
     with_overlay(hwnd, |overlay| {
-        overlay.add(ChatMessage {
-            user: "Sistema".into(),
-            color: Some(SYSTEM_COLOR),
-            text: format!("Conectado ao canal {}! Boa live! 🚀", config.channel),
-        });
+        if !config.channel.is_empty() {
+            overlay.add(ChatMessage::system(format!("Conectado ao canal {}! Boa live! 🚀", config.channel)));
+        }
+        if !config.tiktok.is_empty() {
+            overlay.add(ChatMessage::system(format!("Procurando a live de @{} no TikTok...", config.tiktok)));
+        }
         overlay.refresh();
     });
     unsafe {
@@ -94,7 +97,7 @@ struct Overlay {
     painter: TextPainter,
     messages: Vec<Shown>,
     incoming: Receiver<ChatMessage>,
-    _chat: ChatClient,
+    _chats: Vec<ChatClient>,
 }
 
 impl Overlay {
@@ -113,9 +116,10 @@ impl Overlay {
             let x = if config.position.is_right() { area.right - width } else { area.left };
             let y = if config.position.is_top() { area.top } else { area.bottom - height };
 
+            let both = !config.channel.is_empty() && !config.tiktok.is_empty();
             let canvas = Canvas::new(width, height)?;
             let text_width = (width as f32 - 2.0 * PADDING * scale).max(1.0);
-            let painter = TextPainter::new(config.font_size as f32 * scale, text_width, scale)?;
+            let painter = TextPainter::new(config.font_size as f32 * scale, text_width, scale, both)?;
 
             let class = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -136,11 +140,18 @@ impl Overlay {
 
             let (sender, incoming) = channel();
             let target = hwnd.0 as isize;
-            let chat = ChatClient::start(&config.channel, move |message| {
-                if sender.send(message).is_ok() {
-                    let _ = PostMessageW(Some(HWND(target as _)), WM_CHAT, WPARAM(0), LPARAM(0));
-                }
-            });
+            let chats = [(Platform::Twitch, &config.channel), (Platform::TikTok, &config.tiktok)]
+                .into_iter()
+                .filter(|(_, channel)| !channel.is_empty())
+                .map(|(platform, channel)| {
+                    let sender = sender.clone();
+                    ChatClient::start(platform, channel, move |message| {
+                        if sender.send(message).is_ok() {
+                            let _ = PostMessageW(Some(HWND(target as _)), WM_CHAT, WPARAM(0), LPARAM(0));
+                        }
+                    })
+                })
+                .collect();
 
             Ok(Overlay {
                 hwnd,
@@ -151,7 +162,7 @@ impl Overlay {
                 painter,
                 messages: Vec::new(),
                 incoming,
-                _chat: chat,
+                _chats: chats,
             })
         }
     }
@@ -298,10 +309,12 @@ struct TextPainter {
     target: ID2D1DCRenderTarget,
     max_width: f32,
     scale: f32,
+    /// Mostra de qual plataforma veio cada mensagem.
+    marks: bool,
 }
 
 impl TextPainter {
-    fn new(font_size: f32, max_width: f32, scale: f32) -> Result<TextPainter> {
+    fn new(font_size: f32, max_width: f32, scale: f32, marks: bool) -> Result<TextPainter> {
         unsafe {
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let format = write.CreateTextFormat(
@@ -328,15 +341,23 @@ impl TextPainter {
                 ..Default::default()
             })?;
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(TextPainter { write, format, target, max_width, scale })
+            Ok(TextPainter { write, format, target, max_width, scale, marks })
         }
     }
 
     fn paint(&self, message: &ChatMessage) -> Result<MessageImage> {
-        let text: Vec<u16> = format!("{}: {}", message.user, message.text).encode_utf16().collect();
+        let (mark, mark_color) = match message.platform.filter(|_| self.marks) {
+            Some(Platform::Twitch) => TWITCH_MARK,
+            Some(Platform::TikTok) => TIKTOK_MARK,
+            None => ("", 0),
+        };
+        let space = if mark.is_empty() { "" } else { " " };
+        let text: Vec<u16> = format!("{mark}{space}{}: {}", message.user, message.text).encode_utf16().collect();
+        let mark_len = (mark.encode_utf16().count() + space.len()) as u32;
         let name_len = message.user.encode_utf16().count() as u32 + 1;
-        let name = DWRITE_TEXT_RANGE { startPosition: 0, length: name_len };
-        let colon = DWRITE_TEXT_RANGE { startPosition: name_len - 1, length: 1 };
+        let mark = DWRITE_TEXT_RANGE { startPosition: 0, length: mark_len };
+        let name = DWRITE_TEXT_RANGE { startPosition: mark_len, length: name_len };
+        let colon = DWRITE_TEXT_RANGE { startPosition: mark_len + name_len - 1, length: 1 };
 
         unsafe {
             let layout = self.write.CreateTextLayout(&text, &self.format, self.max_width, f32::MAX)?;
@@ -344,6 +365,9 @@ impl TextPainter {
             layout.cast::<IDWriteTextLayout1>()?.SetCharacterSpacing(0.0, NAME_GAP * self.scale, 0.0, colon)?;
             let name_brush = self.brush(message.color.unwrap_or(TEXT_COLOR))?;
             layout.SetDrawingEffect(&name_brush, name)?;
+            if mark_len > 0 {
+                layout.SetDrawingEffect(&self.brush(mark_color)?, mark)?;
+            }
 
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
@@ -457,15 +481,17 @@ mod tests {
 
     #[test]
     fn desenha_mensagens_incomuns() {
-        let painter = TextPainter::new(16.0, 320.0, 1.0).unwrap();
+        let painter = TextPainter::new(16.0, 320.0, 1.0, true).unwrap();
         let paint = |user: &str, text: &str| {
-            painter.paint(&ChatMessage { user: user.into(), color: None, text: text.into() }).unwrap()
+            painter.paint(&ChatMessage { platform: None, user: user.into(), color: None, text: text.into() }).unwrap()
         };
         let line = paint("ana", "oi");
         assert!(line.text_width < 320 && line.pixels.iter().any(|p| *p != 0));
         let long = paint("ana", &"a".repeat(500)); // palavra enorme quebra em linhas
         assert!(long.text_width == 320 && long.text_height > line.text_height * 5);
         paint("", "");
+        let marked = ChatMessage { platform: Some(Platform::TikTok), user: "ana".into(), color: None, text: "oi".into() };
+        assert!(painter.paint(&marked).unwrap().text_width > line.text_width);
         paint("名前", "🚀👨‍👩‍👧 مرحبا");
     }
 

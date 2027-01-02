@@ -5,7 +5,7 @@
 <h1 align="center">HrzChat</h1>
 
 <p align="center">
-  Chat da Twitch transparente por cima do jogo, feito para quem joga em um monitor só.
+  Chat da Twitch e do TikTok transparente por cima do jogo, feito para quem joga em um monitor só.
 </p>
 
 ---
@@ -35,11 +35,13 @@ Para abrir normalmente, faça os 2 passos abaixo (só precisa fazer isso uma vez
 
 ## Como usar
 
-1. Digite o nome do seu canal da Twitch.
+1. Digite o seu canal da Twitch, o seu usuário do TikTok ou os dois. Com os dois preenchidos, os chats aparecem juntos: **■** roxo marca as mensagens da Twitch e **♪** rosa as do TikTok.
 2. Escolha o canto da tela e o tamanho da letra que preferir.
 3. Clique em **Iniciar Overlay**.
 
 O chat aparece transparente na tela e os cliques do mouse passam direto por ele, então não atrapalha durante o jogo.
+
+No TikTok o chat só existe durante a live. Se você iniciar o overlay antes, ele fica aguardando e conecta sozinho, em até cerca de 30 segundos depois que a live começar.
 
 **Importante:** deixe o jogo nas configurações de vídeo em **Tela Cheia em Janela** (também chamado de *Borderless* ou *Sem Bordas*) para o chat conseguir aparecer por cima.
 

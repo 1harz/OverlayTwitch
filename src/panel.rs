@@ -1,4 +1,4 @@
-//! Janela de controle: canal, posição, fonte, tamanho e o botão de iniciar/parar.
+//! Janela de controle: canais, posição, fonte, tamanho e o botão de iniciar/parar.
 
 use std::cell::Cell;
 
@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::config::{parse_size, Config, DEFAULT_HEIGHT, DEFAULT_WIDTH, FONT_SIZES, POSITIONS};
 use crate::gdi::{color, draw_text, font, instance, round_rect, wide, Canvas};
 use crate::overlay;
+use crate::tiktok::normalize_user;
 
 const BACKGROUND: u32 = 0x18181B;
 const FIELD: u32 = 0x0E0E10;
@@ -37,7 +38,9 @@ const FONT_SIZE: usize = 103;
 const OVERLAY_WIDTH: usize = 104;
 const OVERLAY_HEIGHT: usize = 105;
 const TOGGLE: usize = 106;
-const INPUTS: [usize; 5] = [CHANNEL, POSITION, FONT_SIZE, OVERLAY_WIDTH, OVERLAY_HEIGHT];
+const TIKTOK: usize = 107;
+const TEXT_FIELDS: [usize; 4] = [CHANNEL, TIKTOK, OVERLAY_WIDTH, OVERLAY_HEIGHT];
+const INPUTS: [usize; 6] = [CHANNEL, TIKTOK, POSITION, FONT_SIZE, OVERLAY_WIDTH, OVERLAY_HEIGHT];
 
 #[derive(Clone, Copy, Default)]
 struct Fonts {
@@ -214,9 +217,11 @@ unsafe fn create_controls(hwnd: HWND, config: &Config) -> Result<()> {
     let number = edit | ES_NUMBER as u32;
     let list = (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32;
 
-    let channel = create(w!("EDIT"), &config.channel, edit, CHANNEL)?;
-    send(channel, EM_LIMITTEXT, 100, 0);
-    send(channel, EM_SETCUEBANNER, 1, w!("ex: gaules").as_ptr() as isize);
+    for (value, id, example) in [(&config.channel, CHANNEL, w!("ex: gaules")), (&config.tiktok, TIKTOK, w!("ex: @usuario"))] {
+        let field = create(w!("EDIT"), value, edit, id)?;
+        send(field, EM_LIMITTEXT, 100, 0);
+        send(field, EM_SETCUEBANNER, 1, example.as_ptr() as isize);
+    }
 
     let selected = POSITIONS.iter().position(|p| p.0 == config.position);
     let position = create(w!("COMBOBOX"), "", list, POSITION)?;
@@ -275,7 +280,8 @@ fn bounds(hwnd: HWND, id: usize) -> RECT {
     let left = 20.0 + content * 0.025;
     let right = full - left - column;
     let (x, y, width) = match id {
-        CHANNEL => (full * 0.5 - content * 0.43, 113.0, content * 0.86),
+        CHANNEL => (left, 113.0, column),
+        TIKTOK => (right, 113.0, column),
         POSITION => (left, 212.0, column),
         FONT_SIZE => (right, 212.0, column),
         OVERLAY_WIDTH => (left, 311.0, column),
@@ -289,10 +295,10 @@ fn bounds(hwnd: HWND, id: usize) -> RECT {
 fn layout(hwnd: HWND) {
     let scale = scale(hwnd);
     let px = |v: f32| (v * scale).round() as i32;
-    for id in [CHANNEL, POSITION, FONT_SIZE, OVERLAY_WIDTH, OVERLAY_HEIGHT, TOGGLE] {
+    for id in INPUTS.into_iter().chain([TOGGLE]) {
         let r = bounds(hwnd, id);
         let (mut x, mut y, mut width, mut height) = (r.left, r.top, r.right - r.left, r.bottom - r.top);
-        if matches!(id, CHANNEL | OVERLAY_WIDTH | OVERLAY_HEIGHT) {
+        if TEXT_FIELDS.contains(&id) {
             // O campo de texto fica dentro da caixa arredondada que desenhamos.
             (x, y) = (x + px(12.0), y + px(12.0));
             (width, height) = (width - px(24.0), height - px(24.0));
@@ -322,7 +328,8 @@ fn paint(hwnd: HWND, dc: HDC, client: RECT) {
 
     let focused = unsafe { GetFocus() };
     for (id, label) in [
-        (CHANNEL, "Seu canal da Twitch"),
+        (CHANNEL, "Canal da Twitch"),
+        (TIKTOK, "Usuário do TikTok"),
         (POSITION, "Posição"),
         (FONT_SIZE, "Tamanho da Fonte"),
         (OVERLAY_WIDTH, "Largura Overlay (px)"),
@@ -331,7 +338,7 @@ fn paint(hwnd: HWND, dc: HDC, client: RECT) {
         let field = bounds(hwnd, id);
         let above = RECT { top: field.top - px(30.0), bottom: field.top - px(8.0), ..field };
         draw_text(dc, label, fonts.label, LABEL, above, center);
-        if !matches!(id, POSITION | FONT_SIZE) {
+        if TEXT_FIELDS.contains(&id) {
             let border = if focused == control(hwnd, id) { PURPLE } else { BORDER };
             round_rect(dc, field, 6.0 * scale, BACKGROUND, FIELD, border, scale.round());
         }
@@ -340,6 +347,7 @@ fn paint(hwnd: HWND, dc: HDC, client: RECT) {
     let margin = px(20.0);
     let hint = |y: f32, height: f32| RECT { left: margin, right: client.right - margin, ..line(y, height) };
     let wrap = DT_CENTER | DT_WORDBREAK;
+    draw_text(dc, "Preencha um deles, ou os dois para juntar os chats.", fonts.hint, HINT, hint(162.0, 18.0), wrap);
     draw_text(
         dc, "O chat é invisível e in-clicável para que você possa jogar 100% focado!",
         fonts.hint, HINT, hint(462.0, 36.0), wrap,
@@ -355,6 +363,7 @@ fn read_form(hwnd: HWND) -> Config {
     let choice = |id| send(control(hwnd, id), CB_GETCURSEL, 0, 0).max(0) as usize;
     Config {
         channel: text_of(control(hwnd, CHANNEL)).trim().to_string(),
+        tiktok: normalize_user(&text_of(control(hwnd, TIKTOK))),
         position: POSITIONS[choice(POSITION)].0,
         font_size: FONT_SIZES[choice(FONT_SIZE)].0,
         width: parse_size(&text_of(control(hwnd, OVERLAY_WIDTH)), DEFAULT_WIDTH),
@@ -375,8 +384,8 @@ fn toggle(hwnd: HWND) {
         overlay::stop();
     } else {
         let config = read_form(hwnd);
-        if config.channel.is_empty() {
-            alert(hwnd, "Por favor, informe o nome do canal!");
+        if config.channel.is_empty() && config.tiktok.is_empty() {
+            alert(hwnd, "Por favor, informe o canal da Twitch ou o usuário do TikTok!");
             let _ = unsafe { SetFocus(Some(control(hwnd, CHANNEL))) };
             return;
         }
@@ -507,7 +516,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             WM_LBUTTONDOWN => {
                 // Clique na borda da caixa, fora do campo de texto em si.
                 let point = POINT { x: lparam.0 as i16 as i32, y: (lparam.0 >> 16) as i16 as i32 };
-                for id in [CHANNEL, OVERLAY_WIDTH, OVERLAY_HEIGHT] {
+                for id in TEXT_FIELDS {
                     let field = control(hwnd, id);
                     if PtInRect(&bounds(hwnd, id), point).as_bool() && IsWindowEnabled(field).as_bool() {
                         let _ = SetFocus(Some(field));
@@ -520,7 +529,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
                     (TOGGLE, BN_CLICKED) => toggle(hwnd),
                     // Enter com o botão focado.
                     (1, _) if GetFocus() == control(hwnd, TOGGLE) => toggle(hwnd),
-                    (CHANNEL | OVERLAY_WIDTH | OVERLAY_HEIGHT, EN_SETFOCUS | EN_KILLFOCUS) => {
+                    (CHANNEL | TIKTOK | OVERLAY_WIDTH | OVERLAY_HEIGHT, EN_SETFOCUS | EN_KILLFOCUS) => {
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
                     _ => {}

@@ -1,8 +1,8 @@
 [package]
 name = "hrzchat"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
-description = "HrzChat - Overlay de Chat da Twitch"
+description = "HrzChat - Overlay de Chat da Twitch e do TikTok"
 
 [[bin]]
 name = "HrzChat"
@@ -10,6 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
+native-tls = "0.2"
+serde_json = "1"
 
 windows-numerics = "0.101"
 
